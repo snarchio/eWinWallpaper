@@ -1,0 +1,144 @@
+## Scarica l'immagine del giorno da Bing e la imposta come sfondo
+#$url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=it-IT"
+#$json = Invoke-RestMethod -Uri $url
+#$imageUrl = "https://www.bing.com" + $json.images[0].url
+#$dest = "$env:USERPROFILE\Wallpaper\BingWallpaper.jpg"
+
+## Wikipedia Picture of the Day
+#$date = Get-Date -Format "yyyy/MM/dd"
+#$apiUrl = "https://en.wikipedia.org/api/rest_v1/feed/featured/$date"
+#$response = Invoke-RestMethod -Uri $apiUrl -Headers @{"User-Agent" = "WallpaperScript/1.0"}
+#$imageUrl = $response.image.image.source
+#$dest = "$env:USERPROFILE\Wallpaper\BingWallpaper.jpg"
+
+# Fetch a random featured picture from Wikimedia Commons
+$headers = @{
+    "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+    "Accept"     = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+    "Referer"    = "https://commons.wikimedia.org/"
+}
+
+# Detect the current primary screen resolution (physical pixels, ignores DPI scaling)
+$video = Get-CimInstance Win32_VideoController |
+    Where-Object { $_.CurrentHorizontalResolution } |
+    Select-Object -First 1
+if ($video) {
+    $screenWidth  = [int]$video.CurrentHorizontalResolution
+    $screenHeight = [int]$video.CurrentVerticalResolution
+} else {
+    Add-Type -AssemblyName System.Windows.Forms
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $screenWidth  = $bounds.Width
+    $screenHeight = $bounds.Height
+}
+$targetAspect = $screenWidth / $screenHeight
+$minLandscapeAspect = [Math]::Round($targetAspect * 0.6, 2)
+$previewCount = 20
+$gcmLimit = 200
+
+Write-Host "Primary screen: ${screenWidth} x ${screenHeight} (aspect $([Math]::Round($targetAspect,3)), minLandscapeAspect $minLandscapeAspect)"
+
+$baseApiUrl = "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=Category:Featured_pictures_on_Wikimedia_Commons&gcmtype=file&gcmlimit=$gcmLimit&gcmsort=timestamp&gcmdir=desc&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=$screenWidth&format=json&origin=*"
+$pagesById = @{}
+$continue  = @{}
+do {
+    $uri = $baseApiUrl
+    foreach ($k in $continue.Keys) {
+        $uri += "&$k=$([uri]::EscapeDataString([string]$continue[$k]))"
+    }
+    $response = Invoke-RestMethod -Uri $uri -Headers $headers
+    foreach ($p in $response.query.pages.PSObject.Properties.Value) {
+        if (-not $pagesById.ContainsKey($p.pageid)) {
+            $pagesById[$p.pageid] = $p
+        } elseif ($p.imageinfo -and -not $pagesById[$p.pageid].imageinfo) {
+            $pagesById[$p.pageid] | Add-Member -NotePropertyName imageinfo -NotePropertyValue $p.imageinfo -Force
+        }
+    }
+    $continue = @{}
+    if ($response.continue) {
+        # Skip gcmcontinue — we only want to resolve imageinfo for already-generated pages,
+        # not page through the entire category.
+        $response.continue.PSObject.Properties | Where-Object { $_.Name -ne 'gcmcontinue' } |
+            ForEach-Object { $continue[$_.Name] = $_.Value }
+        if ($continue.ContainsKey('continue')) {
+            # The 'continue' meta-param encodes "generatormodule||propmodule"; drop the generator part.
+            $propPart = ($continue['continue'] -split '\|\|', 2)[-1]
+            if ($propPart) { $continue['continue'] = "||$propPart" }
+            else { $continue.Remove('continue') }
+        }
+    }
+} while ($continue.Count -gt 0)
+$allPages = @($pagesById.Values)
+
+# Keep only landscape JPEG/PNG images that are not too square.
+$pages = $allPages | Where-Object {
+    $_.imageinfo -and
+    $_.imageinfo[0].mime -match "image/(jpeg|png)" -and
+    $_.imageinfo[0].url -and
+    $_.imageinfo[0].width -and
+    $_.imageinfo[0].height -and
+    $_.imageinfo[0].width -gt $_.imageinfo[0].height -and
+    (($_.imageinfo[0].width / $_.imageinfo[0].height) -ge $minLandscapeAspect)
+}
+if (-not $pages) {
+    Write-Error "No suitable landscape images found."
+    exit 1
+}
+
+# Score each image by aspect ratio distance from the monitor and pick from the best few.
+$rankedPages = $pages | ForEach-Object {
+    $info = $_.imageinfo[0]
+    $aspect = $info.width / $info.height
+    [PSCustomObject]@{
+        Page       = $_
+        AspectDiff = [Math]::Abs($aspect - $targetAspect)
+    }
+} | Sort-Object AspectDiff
+
+Write-Host "Total candidates: $($allPages.Count)"
+Write-Host "Filtered candidates: $($pages.Count)"
+
+$displayCount = [Math]::Min($previewCount, $rankedPages.Count)
+Write-Host "Top $displayCount candidates (closest aspect ratio first):"
+$previewRows = $rankedPages | Select-Object -First $displayCount | ForEach-Object -Begin { $rank = 1 } -Process {
+    $info = $_.Page.imageinfo[0]
+    $aspect = $info.width / $info.height
+    [PSCustomObject]@{
+        Rank   = $rank
+        Width  = $info.width
+        Height = $info.height
+        Aspect = [Math]::Round($aspect, 3)
+        Diff   = [Math]::Round($_.AspectDiff, 3)
+        Name   = $_.Page.title
+    }
+    $rank++
+}
+$previewRows | Format-Table -AutoSize | Out-String | Write-Host
+
+$selected = $rankedPages[0..($displayCount - 1)] | Get-Random
+$bestPage = $selected.Page
+
+$imageUrl   = $bestPage.imageinfo[0].url
+$imageTitle = $bestPage.title
+$imageWidth = $bestPage.imageinfo[0].width
+$imageHeight = $bestPage.imageinfo[0].height
+Write-Host "Setting wallpaper: $imageTitle ($imageWidth x $imageHeight)"
+
+$ext  = if ($bestPage.imageinfo[0].mime -eq "image/png") { "png" } else { "jpg" }
+$dest = "$env:USERPROFILE\Wallpaper\CommonsWallpaper.$ext"
+
+# salva l'immagine
+Write-Host "Downloading: $imageUrl"
+# exit 0
+Invoke-WebRequest -Uri $imageUrl -OutFile $dest -Headers $headers
+
+# setta il wallpaper
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class Wallpaper {
+  [DllImport("user32.dll")]
+  public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+}
+"@
+[Wallpaper]::SystemParametersInfo(20, 0, $dest, 3)
