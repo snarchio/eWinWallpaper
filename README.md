@@ -1,1 +1,37 @@
-# eWinWalpaper
+# eWinWallpaper
+
+A PowerShell script that sets your Windows desktop wallpaper to a random featured picture from [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Featured_pictures_on_Wikimedia_Commons), picked to best match your monitor's resolution and aspect ratio.
+
+## What it does
+
+`wallpaper.ps1`:
+
+1. Detects your primary monitor's resolution (via WMI, falling back to `System.Windows.Forms`).
+2. Queries the Wikimedia Commons API for recent featured pictures.
+3. Filters candidates to landscape JPEG/PNG images with an aspect ratio close to your screen's.
+4. Ranks the results by how closely their aspect ratio matches your screen, then picks a random image from the top candidates for variety.
+5. Downloads the chosen image to `%USERPROFILE%\Wallpaper\CommonsWallpaper.<ext>`.
+6. Sets it as the desktop wallpaper via the `SystemParametersInfo` Win32 API.
+
+## Usage
+
+Run manually:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File wallpaper.ps1
+```
+
+## Automating with Task Scheduler
+
+`wallpaper_from_bing.xml` is a Windows Task Scheduler task definition that runs `wallpaper.ps1` once a day (with a random delay up to 1 hour after 08:00), so the wallpaper refreshes automatically each day.
+
+Import it with:
+
+```powershell
+schtasks /Create /XML wallpaper_from_bing.xml /TN "wallpaper_from_bing"
+```
+
+## Requirements
+
+- Windows PowerShell
+- Internet access to `commons.wikimedia.org`
