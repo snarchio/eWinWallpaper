@@ -10,8 +10,8 @@ A PowerShell script that sets your Windows desktop wallpaper to a random feature
 2. Queries the Wikimedia Commons API for recent featured pictures.
 3. Filters candidates to landscape JPEG/PNG images with an aspect ratio close to your screen's.
 4. Ranks the results by how closely their aspect ratio matches your screen, then picks a random image from the top candidates for variety.
-5. Downloads the chosen image to `%USERPROFILE%\Wallpaper\CommonsWallpaper.<ext>`.
-6. Sets it as the desktop wallpaper via the `SystemParametersInfo` Win32 API.
+5. Downloads the chosen image to `%USERPROFILE%\Wallpaper\CommonsWallpaper_original.<ext>`, scales it down to just cover the screen, and saves it as `CommonsWallpaper.jpg` (the original is then deleted). Windows silently renders a black wallpaper for very large images, so this step is required.
+6. Sets it as the desktop wallpaper via the `SystemParametersInfo` Win32 API, then confirms Windows actually applied it.
 
 ## Usage
 
@@ -24,6 +24,14 @@ powershell.exe -ExecutionPolicy Bypass -File wallpaper.ps1
 ## Logs
 
 Each run writes a full transcript (screen detection, candidate list, chosen image, and any error with its stack trace) to `logs\wallpaper_<yyyyMMdd_HHmmss>.log` next to the script. Only the 10 most recent logs are kept; older ones are deleted at the start of each run (change `$maxLogs` to adjust). A failed run exits with code 1, so Task Scheduler also shows it as failed.
+
+## Troubleshooting
+
+If the wallpaper doesn't change, these show what Windows actually did:
+
+- `HKCU\Control Panel\Desktop\WallPaper`: the path Windows was given.
+- `%APPDATA%\Microsoft\Windows\Themes\TranscodedWallpaper`: rewritten only when Windows really applies a new wallpaper. The script fails the run if this file wasn't updated.
+- `%APPDATA%\Microsoft\Windows\Themes\CachedFiles\CachedImage_<width>_<height>_POS*.jpg`: the copy rendered for your screen. It's solid black when Windows couldn't render the source image.
 
 ## Automating with Task Scheduler
 
