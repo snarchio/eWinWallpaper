@@ -144,25 +144,60 @@ $imageHeight = $bestPage.imageinfo[0].height
 Write-Host "Setting wallpaper: $imageTitle ($imageWidth x $imageHeight)"
 
 $ext  = if ($bestPage.imageinfo[0].mime -eq "image/png") { "png" } else { "jpg" }
-$dest = "$env:USERPROFILE\Wallpaper\CommonsWallpaper.$ext"
+$download = "$env:USERPROFILE\Wallpaper\CommonsWallpaper_original.$ext"
+$dest = "$env:USERPROFILE\Wallpaper\CommonsWallpaper.jpg"
 
 # salva l'immagine
 Write-Host "Downloading: $imageUrl"
 # exit 0
-Invoke-WebRequest -Uri $imageUrl -OutFile $dest -Headers $headers
+Invoke-WebRequest -Uri $imageUrl -OutFile $download -Headers $headers
+
+# Scale the image down to just cover the screen. Windows silently renders a black
+# wallpaper for very large sources (e.g. 9652x3640) even though SystemParametersInfo succeeds.
+Add-Type -AssemblyName System.Drawing
+$src = [System.Drawing.Image]::FromFile($download)
+try {
+    $scale = [Math]::Min(1.0, [Math]::Max($screenWidth / $src.Width, $screenHeight / $src.Height))
+    $outWidth  = [int][Math]::Ceiling($src.Width * $scale)
+    $outHeight = [int][Math]::Ceiling($src.Height * $scale)
+    $bmp = New-Object System.Drawing.Bitmap $outWidth, $outHeight
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.DrawImage($src, 0, 0, $outWidth, $outHeight)
+        $g.Dispose()
+        $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+        $encoderParams = New-Object System.Drawing.Imaging.EncoderParameters 1
+        $encoderParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 95L
+        $bmp.Save($dest, $jpegCodec, $encoderParams)
+    } finally {
+        $bmp.Dispose()
+    }
+} finally {
+    $src.Dispose()
+}
+Remove-Item $download -Force
+Write-Host "Resized to: $outWidth x $outHeight"
 
 # setta il wallpaper
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class Wallpaper {
-  [DllImport("user32.dll")]
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 }
 "@
+$transcoded = "$env:APPDATA\Microsoft\Windows\Themes\TranscodedWallpaper"
+$setStart = Get-Date
 $result = [Wallpaper]::SystemParametersInfo(20, 0, $dest, 3)
 if ($result -eq 0) {
     throw "SystemParametersInfo failed to set wallpaper to $dest"
+}
+# A nonzero result doesn't guarantee Windows could render the image; it rewrites
+# TranscodedWallpaper only when it actually applied the new wallpaper.
+if (-not (Test-Path $transcoded) -or (Get-Item $transcoded).LastWriteTime -lt $setStart.AddSeconds(-1)) {
+    throw "Windows accepted $dest but did not apply it (TranscodedWallpaper not updated)"
 }
 Write-Host "Wallpaper set successfully."
 Stop-Transcript | Out-Null
