@@ -11,6 +11,25 @@
 #$imageUrl = $response.image.image.source
 #$dest = "$env:USERPROFILE\Wallpaper\BingWallpaper.jpg"
 
+# Log each run to its own file in .\logs, keeping only the most recent $maxLogs runs
+$logDir  = Join-Path $PSScriptRoot "logs"
+$maxLogs = 10
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+Get-ChildItem -Path $logDir -Filter "wallpaper_*.log" |
+    Sort-Object Name -Descending |
+    Select-Object -Skip ($maxLogs - 1) |
+    Remove-Item -Force
+Start-Transcript -Path (Join-Path $logDir "wallpaper_$(Get-Date -Format 'yyyyMMdd_HHmmss').log") | Out-Null
+
+# Any error aborts the run and is written to the log before exiting
+$ErrorActionPreference = "Stop"
+trap {
+    Write-Host "ERROR: $($_ | Out-String)"
+    Write-Host $_.ScriptStackTrace
+    Stop-Transcript | Out-Null
+    exit 1
+}
+
 # Fetch a random featured picture from Wikimedia Commons
 $headers = @{
     "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
@@ -19,7 +38,7 @@ $headers = @{
 }
 
 # Detect the current primary screen resolution (physical pixels, ignores DPI scaling)
-$video = Get-CimInstance Win32_VideoController |
+$video = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
     Where-Object { $_.CurrentHorizontalResolution } |
     Select-Object -First 1
 if ($video) {
@@ -141,4 +160,9 @@ public class Wallpaper {
   public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 }
 "@
-[Wallpaper]::SystemParametersInfo(20, 0, $dest, 3)
+$result = [Wallpaper]::SystemParametersInfo(20, 0, $dest, 3)
+if ($result -eq 0) {
+    throw "SystemParametersInfo failed to set wallpaper to $dest"
+}
+Write-Host "Wallpaper set successfully."
+Stop-Transcript | Out-Null

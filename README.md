@@ -21,6 +21,10 @@ Run manually:
 powershell.exe -ExecutionPolicy Bypass -File wallpaper.ps1
 ```
 
+## Logs
+
+Each run writes a full transcript (screen detection, candidate list, chosen image, and any error with its stack trace) to `logs\wallpaper_<yyyyMMdd_HHmmss>.log` next to the script. Only the 10 most recent logs are kept; older ones are deleted at the start of each run (change `$maxLogs` to adjust). A failed run exits with code 1, so Task Scheduler also shows it as failed.
+
 ## Automating with Task Scheduler
 
 `wallpaper_from_bing.xml` is a Windows Task Scheduler task definition that runs `wallpaper.ps1` once a day (with a random delay up to 1 hour after 08:00), so the wallpaper refreshes automatically each day.
