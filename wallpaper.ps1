@@ -31,10 +31,10 @@ trap {
 }
 
 # Fetch a random featured picture from Wikimedia Commons
+# Wikimedia blocks scripts that pose as a browser, so identify this one honestly:
+# https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
 $headers = @{
-    "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
-    "Accept"     = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
-    "Referer"    = "https://commons.wikimedia.org/"
+    "User-Agent" = "WallpaperScript/1.0"
 }
 
 # Detect the current primary screen resolution (physical pixels, ignores DPI scaling)
@@ -137,7 +137,8 @@ $previewRows | Format-Table -AutoSize | Out-String | Write-Host
 $selected = $rankedPages[0..($displayCount - 1)] | Get-Random
 $bestPage = $selected.Page
 
-$imageUrl   = $bestPage.imageinfo[0].url
+# Prefer the screen-sized thumbnail: Wikimedia rate-limits scripts that download originals.
+$imageUrl   = if ($bestPage.imageinfo[0].thumburl) { $bestPage.imageinfo[0].thumburl } else { $bestPage.imageinfo[0].url }
 $imageTitle = $bestPage.title
 $imageWidth = $bestPage.imageinfo[0].width
 $imageHeight = $bestPage.imageinfo[0].height
