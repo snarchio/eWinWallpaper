@@ -11,6 +11,37 @@
 #$imageUrl = $response.image.image.source
 #$dest = "$env:USERPROFILE\Wallpaper\BingWallpaper.jpg"
 
+# Any error aborts the run, is written to the log and shown in a popup
+$ErrorActionPreference = "Stop"
+
+# Show the failure in a popup that offers to open the log. It runs in its own process so it
+# stays open after this script exits (the scheduled task is stopped after 1 hour). Windows
+# notifications are not used because they don't appear when turned off in Settings.
+function Show-FailurePopup([System.Management.Automation.ErrorRecord]$failure, [string]$log) {
+    $status = 0
+    if ($failure.Exception.Response) { $status = [int]$failure.Exception.Response.StatusCode }
+    $reason = if ($status -in 403, 429) {
+        "Wikimedia blocked or rate-limited the request (error $status)."
+    } else {
+        $failure.Exception.Message
+    }
+    $text = "The wallpaper was not updated.`n`n$reason`n`nOpen the log?"
+    $quote = { param($value) "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'" }
+    # 4148 = Yes/No buttons (4) + warning icon (48) + always on top (4096); 6 = Yes
+    $command = "if ((New-Object -ComObject WScript.Shell).Popup($(& $quote $text), 0, 'Wallpaper script failed', 4148) -eq 6) { notepad.exe $(& $quote $log) }"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -EncodedCommand $encoded"
+}
+
+trap {
+    $failure = $_
+    Write-Host "ERROR: $($failure | Out-String)"
+    Write-Host $failure.ScriptStackTrace
+    try { Show-FailurePopup $failure $logFile } catch { Write-Host "Could not show the popup: $_" }
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 1
+}
+
 # Log each run to its own file in .\logs, keeping only the most recent $maxLogs runs
 $logDir  = Join-Path $PSScriptRoot "logs"
 $maxLogs = 10
@@ -19,16 +50,8 @@ Get-ChildItem -Path $logDir -Filter "wallpaper_*.log" |
     Sort-Object Name -Descending |
     Select-Object -Skip ($maxLogs - 1) |
     Remove-Item -Force
-Start-Transcript -Path (Join-Path $logDir "wallpaper_$(Get-Date -Format 'yyyyMMdd_HHmmss').log") | Out-Null
-
-# Any error aborts the run and is written to the log before exiting
-$ErrorActionPreference = "Stop"
-trap {
-    Write-Host "ERROR: $($_ | Out-String)"
-    Write-Host $_.ScriptStackTrace
-    Stop-Transcript | Out-Null
-    exit 1
-}
+$logFile = Join-Path $logDir "wallpaper_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
+Start-Transcript -Path $logFile | Out-Null
 
 # Fetch a random featured picture from Wikimedia Commons
 # Wikimedia blocks scripts that pose as a browser, so identify this one honestly:
@@ -65,7 +88,7 @@ do {
     foreach ($k in $continue.Keys) {
         $uri += "&$k=$([uri]::EscapeDataString([string]$continue[$k]))"
     }
-    $response = Invoke-RestMethod -Uri $uri -Headers $headers
+    $response = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 60
     foreach ($p in $response.query.pages.PSObject.Properties.Value) {
         if (-not $pagesById.ContainsKey($p.pageid)) {
             $pagesById[$p.pageid] = $p
@@ -151,7 +174,7 @@ $dest = "$env:USERPROFILE\Wallpaper\CommonsWallpaper.jpg"
 # salva l'immagine
 Write-Host "Downloading: $imageUrl"
 # exit 0
-Invoke-WebRequest -Uri $imageUrl -OutFile $download -Headers $headers
+Invoke-WebRequest -Uri $imageUrl -OutFile $download -Headers $headers -TimeoutSec 60
 
 # Scale the image down to just cover the screen. Windows silently renders a black
 # wallpaper for very large sources (e.g. 9652x3640) even though SystemParametersInfo succeeds.

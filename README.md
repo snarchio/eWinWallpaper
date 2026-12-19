@@ -25,6 +25,12 @@ powershell.exe -ExecutionPolicy Bypass -File wallpaper.ps1
 
 Each run writes a full transcript (screen detection, candidate list, chosen image, and any error with its stack trace) to `logs\wallpaper_<yyyyMMdd_HHmmss>.log` next to the script. Only the 10 most recent logs are kept; older ones are deleted at the start of each run (change `$maxLogs` to adjust). A failed run exits with code 1, so Task Scheduler also shows it as failed.
 
+## Failure popup
+
+When a run fails for any reason, a popup stays on screen with the cause (for example, that Wikimedia blocked the request) and offers to open the log. It doesn't depend on Windows notifications being turned on.
+
+The popup comes from the script itself, so it can't report a run that never started, for example because the scheduled task is disabled, the PC is on battery, or the script was moved.
+
 ## Troubleshooting
 
 If the wallpaper doesn't change, these show what Windows actually did:
